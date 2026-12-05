@@ -61,4 +61,3 @@ body{background:radial-gradient(ellipse at 90% 0,#e9e4d6 0,transparent 52%),var(
 body:has(.modal) .winter-scene,body:has(.modal) .winter-toggle{visibility:hidden}
 @media(min-width:851px){.winter-tree{left:254px;bottom:19px}.winter-scene{z-index:35}}
 @media(max-width:700px){.winter-tree{width:64px;scale:.65;transform-origin:left bottom;bottom:12px;left:9px}.winter-flight{top:64px;scale:.78;transform-origin:left center}.winter-snow>span:nth-child(n+19){display:none}.winter-toggle{right:11px;bottom:10px}.winter-rudolph{font-size:27px;bottom:13px}}
-@media(prefers-reduced-motion:reduce){.winter-scene *{animation-duration:0s!important}.winter-flight,.winter-rudolph,.winter-snow{display:none}}
