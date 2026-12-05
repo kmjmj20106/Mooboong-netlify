@@ -1,0 +1,64 @@
+/* Pine, cranberry and warm gold for the club's winter season. */
+:root {
+  --bg:#d9e2df;
+  --paper:#edf1ed;
+  --surface-muted:#e0e8e2;
+  --line:#c7d4cb;
+  --ink:#263e35;
+  --muted:#61736a;
+  --accent:#a3414b;
+  --light:#f2e4e2;
+  --dark:#192e28;
+}
+body{background:radial-gradient(ellipse at 90% 0,#e9e4d6 0,transparent 52%),var(--bg)}
+.sidebar{background:linear-gradient(170deg,#203d32,#14271f);border-right:1px solid #b39a6050}
+.sidebar .nav-item.active{background:#f5ead619;color:#f4deb0}
+.sidebar .nav-item.active svg{color:#e8c58c}
+.brand-logo{position:relative}
+.brand-logo::after{content:'🎄';position:absolute;right:-6px;bottom:-4px;font-size:28px;filter:drop-shadow(0 2px 3px #0004)}
+.topbar{background:#e7ede6;border-bottom-color:#b9c9bd;position:sticky}
+.topbar::after{content:'';position:absolute;bottom:0;left:0;right:0;height:3px;background:repeating-linear-gradient(90deg,#617d60 0 18px,#bd895a 18px 22px,#617d60 22px 42px,#9d4b50 42px 48px);opacity:.65;pointer-events:none}
+.btn.primary{background:#9c414a;border-color:#9c414a;color:#fff5ea}
+.btn.primary:hover{background:#84323e}
+.btn.dark{background:#294838;border-color:#294838}
+.day-head.today strong{background:#8d3e47}
+.auth-art{background:radial-gradient(ellipse at 50% 80%,#34513c,#14251e 75%)}
+.auth-art .auth-title em{color:#e1c591}
+.auth-form{background:var(--paper)}
+.auth-box .eyebrow{color:#8d5550}
+.panel,.post-card,.aside-card,.stat,.team-card{box-shadow:0 3px 15px #203b2705}
+.calendar-grid .time-cell{border-color:#ced9d0}
+.calendar-grid .time-cell.past-slot{background:#ccd6ce}
+.calendar-grid .past-slot .booking-block{background:#bdcabe}
+.content{padding-bottom:110px}
+.winter-scene{position:fixed;inset:0;z-index:40;pointer-events:none;overflow:hidden;contain:strict}
+.winter-snow{position:absolute;inset:0}
+.winter-snow>span{position:absolute;top:-12px;left:var(--left);width:var(--size);height:var(--size);border-radius:50%;background:#fff;opacity:.68;box-shadow:0 0 5px #fff8;animation:winter-fall var(--fall) var(--delay) linear infinite;will-change:transform}
+@keyframes winter-fall{to{transform:translate3d(35px,calc(100dvh + 24px),0)}}
+.winter-flight{position:absolute;top:80px;left:0;display:flex;flex-direction:row-reverse;align-items:center;width:260px;font-size:38px;filter:drop-shadow(0 4px 3px #1c33241c);animation:winter-fly 38s linear infinite;transform:translateX(-300px);white-space:nowrap}
+.winter-reindeer{display:inline-block;transform:scaleX(-1);animation:winter-prance .7s ease-in-out infinite alternate}
+.winter-reindeer:nth-child(2){animation-delay:-.35s}
+.winter-reins{width:28px;height:12px;border-bottom:1px solid #a37a4e;transform:rotate(-10deg)}
+.winter-santa{font-size:38px;letter-spacing:-12px;transform:scaleX(-1)}
+.winter-flight-stars{font-size:20px;color:#aa8646;margin-left:18px}
+@keyframes winter-fly{0%{transform:translate3d(-300px,0,0)}36%,100%{transform:translate3d(calc(100vw + 300px),-34px,0)}}
+@keyframes winter-prance{to{translate:0 -4px}}
+.winter-tree{position:absolute;bottom:19px;left:20px;width:82px;height:126px;filter:drop-shadow(0 4px 3px #183d261c)}
+.winter-tree::after{content:'';position:absolute;width:10px;height:22px;background:#8f684a;left:36px;bottom:9px;z-index:-1}
+.winter-tree>i{position:absolute;left:50%;translate:-50% 0;clip-path:polygon(50% 0,100% 100%,0 100%);background:#3a6650}
+.winter-tree>i:nth-of-type(1){width:46px;height:47px;top:15px;z-index:3;background:#4b7b5a}
+.winter-tree>i:nth-of-type(2){width:65px;height:55px;top:37px;z-index:2}
+.winter-tree>i:nth-of-type(3){width:82px;height:60px;top:59px;z-index:1;background:#2c543f}
+.winter-tree-star{position:absolute;left:31px;top:-1px;z-index:4;color:#e7be68;font-size:25px;text-shadow:0 0 12px #ffe4a9}
+.winter-tree-lights{position:absolute;inset:34px 0 0;z-index:5;text-align:center;color:#dfbb78;font-size:9px;line-height:25px;text-shadow:0 0 4px #ebc57a}
+.winter-gifts{position:absolute;bottom:-6px;left:6px;font-size:23px;z-index:6}
+.winter-rudolph{position:absolute;bottom:16px;left:0;font-size:33px;animation:winter-walk 29s linear infinite;transform:translateX(-80px)}
+.winter-rudolph::after{content:'';position:absolute;left:2px;top:10px;width:5px;height:5px;border-radius:50%;background:#b44142;box-shadow:0 0 5px #cb615d}
+@keyframes winter-walk{0%,12%{transform:translateX(-80px) scaleX(-1)}62%,100%{transform:translateX(calc(100vw + 80px)) scaleX(-1)}}
+.winter-toggle{position:fixed;bottom:14px;right:16px;z-index:45;border:1px solid #b8c7bb;background:#eef2eadd;color:#4d6657;backdrop-filter:blur(8px);border-radius:20px;padding:7px 11px;font-size:11px;box-shadow:0 2px 8px #183a2410}
+.winter-still .winter-snow,.winter-still .winter-flight,.winter-still .winter-rudolph{display:none}
+.winter-still .winter-scene *{animation:none}
+body:has(.modal) .winter-scene,body:has(.modal) .winter-toggle{visibility:hidden}
+@media(min-width:851px){.winter-tree{left:254px;bottom:19px}.winter-scene{z-index:35}}
+@media(max-width:700px){.winter-tree{width:64px;scale:.65;transform-origin:left bottom;bottom:12px;left:9px}.winter-flight{top:64px;scale:.78;transform-origin:left center}.winter-snow>span:nth-child(n+19){display:none}.winter-toggle{right:11px;bottom:10px}.winter-rudolph{font-size:27px;bottom:13px}}
+@media(prefers-reduced-motion:reduce){.winter-scene *{animation-duration:0s!important}.winter-flight,.winter-rudolph,.winter-snow{display:none}}
