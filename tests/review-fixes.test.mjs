@@ -11,7 +11,7 @@ import {hashPassword} from '../lib/security.mjs';
 import {applyImport,previewImport} from '../lib/import.mjs';
 import {exportMembers} from '../lib/member-export.mjs';
 import {parseXlsx} from '../lib/workbook.mjs';
-import {reservationPolicy,validatePolicies} from '../lib/booking-policy.mjs';
+import {reservationPolicy,validatePolicies,cancellationRestriction} from '../lib/booking-policy.mjs';
 
 test('8+ members survive export/import unchanged with the original Excel headers',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'mooboong-roundtrip-')),db=wrapSqlite(openDatabase(dir));
@@ -39,6 +39,35 @@ test('special rules are opt-in, date bounded, and per-target quotas override hou
   assert.deepEqual(reservationPolicy(s,'2026-10-15',target),{hours:5,allowed:false,active:true});
   assert.equal(reservationPolicy(s,'2026-10-15',{...target,session:'기타, 드럼'}).allowed,true);
   assert.throws(()=>validatePolicies({quotaOverrides:[...s.quotaOverrides,...s.quotaOverrides]},x=>/^\d{4}-\d{2}-\d{2}$/.test(x),(_code,msg)=>{throw Error(msg)}),/겹칠/);
+});
+
+test('cancellation restrictions include the exact five-hour boundary and respect Korean dates',()=>{
+  const settings={blockCancellationWithinFiveHours:true,blockSameDayCancellation:false};
+  const now={date:'2026-12-20',minute:9*60};
+  assert.equal(cancellationRestriction(settings,now.date,14*60+1,now),'');
+  assert.match(cancellationRestriction(settings,now.date,14*60,now),/5시간/);
+  assert.match(cancellationRestriction(settings,now.date,13*60+30,now),/5시간/);
+  assert.match(cancellationRestriction(settings,now.date,9*60,now),/지났습니다/);
+  assert.equal(cancellationRestriction(settings,'2026-12-21',8*60,now),'');
+  assert.equal(cancellationRestriction({...settings,blockCancellationWithinFiveHours:false},now.date,10*60,now),'');
+  assert.match(cancellationRestriction({...settings,blockSameDayCancellation:true},now.date,16*60,now),/당일/);
+  assert.equal(cancellationRestriction(settings,'2026-12-21',30,{date:now.date,minute:23*60+30}).includes('5시간'),true);
+});
+
+test('personal rehearsal session toggle applies outside special periods and leaves team rehearsals available',()=>{
+  const settings={personalWeeklyHours:3,teamWeeklyHours:6,restrictPersonalToDrumsAndKeys:true,
+    specialPolicy:{enabled:true,from:'2026-10-10',until:'2026-10-24',allowedSessions:['드럼'],personalWeeklyHours:1,teamWeeklyHours:4}};
+  const check=(session,date='2026-10-25',type='personal')=>reservationPolicy(settings,date,{type,memberId:'a',session}).allowed;
+  assert.equal(check('드럼'),true);
+  assert.equal(check('키보드'),true);
+  assert.equal(check('기타, 키보드'),true);
+  assert.equal(check('보컬'),false);
+  assert.equal(check(''),false);
+  assert.equal(check('보컬','2026-10-25','team'),true);
+  assert.equal(check('키보드','2026-10-15'),false);
+  assert.equal(check('드럼','2026-10-15'),true);
+  settings.restrictPersonalToDrumsAndKeys=false;
+  assert.equal(check('보컬'),true);
 });
 
 test('Markdown renders headings/lists/code and escapes raw HTML and unsafe links',async()=>{
@@ -103,6 +132,29 @@ test('review HTTP: member editing, team identity, special rules, conflict skippi
     const allTeams=(await admin('/teams')).data.teams;
     assert.ok(!allTeams.some(t=>t.name==='실패 팀'));assert.equal(allTeams.find(t=>t.name==='새로 추가').members[0].id,'vocal');
     await admin('/settings','PUT',{specialPolicy:{...settings.specialPolicy,enabled:false}});
+    const sessionRestrictionDate=add(day,6);
+    const sessionBooking={type:'personal',date:sessionRestrictionDate,start:'18:00',end:'18:30'};
+    const vocal=client();
+    assert.equal((await vocal('/login','POST',{id:'vocal',password:'test-member-password'})).status,200);
+    assert.equal((await admin('/settings')).data.settings.restrictPersonalToDrumsAndKeys,false);
+    assert.equal((await member('/settings','PUT',{restrictPersonalToDrumsAndKeys:true})).status,403);
+    assert.equal((await admin('/settings','PUT',{restrictPersonalToDrumsAndKeys:'true'})).status,400);
+    assert.equal((await admin('/settings','PUT',{restrictPersonalToDrumsAndKeys:true})).data.settings.restrictPersonalToDrumsAndKeys,true);
+    assert.equal((await vocal('/schedule?week='+sessionRestrictionDate)).data.settings.restrictPersonalToDrumsAndKeys,true);
+    const denied=await vocal('/bookings','POST',sessionBooking);
+    assert.equal(denied.status,403);assert.match(denied.data.error,/드럼·키보드/);
+    assert.equal((await admin('/bookings','POST',{...sessionBooking,memberId:'vocal'})).status,403);
+    const drummerBooking=await member('/bookings','POST',sessionBooking);
+    assert.equal(drummerBooking.status,201,JSON.stringify(drummerBooking.data));
+    assert.equal((await admin('/bookings/'+drummerBooking.data.booking.id+'/owner','PATCH',{memberId:'vocal'})).status,403);
+    assert.equal((await member('/bookings/'+drummerBooking.data.booking.id,'DELETE')).status,200);
+    const vocalTeam=await vocal('/bookings','POST',{...sessionBooking,type:'team',teamId:1});
+    assert.equal(vocalTeam.status,201,JSON.stringify(vocalTeam.data));
+    assert.equal((await vocal('/bookings/'+vocalTeam.data.booking.id,'DELETE')).status,200);
+    assert.equal((await admin('/settings','PUT',{restrictPersonalToDrumsAndKeys:false})).data.settings.restrictPersonalToDrumsAndKeys,false);
+    const unrestricted=await vocal('/bookings','POST',sessionBooking);
+    assert.equal(unrestricted.status,201,JSON.stringify(unrestricted.data));
+    assert.equal((await vocal('/bookings/'+unrestricted.data.booking.id,'DELETE')).status,200);
     const ownerDate=add(day,3);
     const booking=(await admin('/bookings','POST',{type:'personal',memberId:'drummer',date:ownerDate,start:'10:00',end:'11:00'})).data.booking;
     assert.equal((await member('/bookings/'+booking.id+'/owner','PATCH',{memberId:'vocal'})).status,403);

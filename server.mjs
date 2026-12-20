@@ -1,5 +1,5 @@
 import {changeMemberId} from './lib/member-id.mjs';
-import {reservationPolicy,validatePolicies} from './lib/booking-policy.mjs';
+import {reservationPolicy,validatePolicies,cancellationRestriction} from './lib/booking-policy.mjs';
 import http from 'node:http';
 import { seedGuides } from './lib/guides.mjs';
 import { contentRoutes, sourceUrl, notionEmbedUrl } from './lib/content.mjs';
@@ -155,12 +155,13 @@ function send(res, status, body) {
 }
 
 async function bookingView(row, member, context = null) {
-  const now = context?.now || seoulNow();
-  const upcoming = row.date > now.date || (row.date === now.date && row.start_min > now.minute && !(context?.settings || await getSettings(db)).blockSameDayCancellation);
+  const settings = context?.settings || (!member.admin ? await getSettings(db) : null);
+  const cancelReason = member.admin ? '' : cancellationRestriction(settings, row.date, row.start_min, context?.now || seoulNow());
   return {
     id: row.id, date: row.date, start: toTime(row.start_min), end: toTime(row.end_min), type: row.type,
     displayName:row.display_name || '', reservationName:row.display_name || row.creator_name || row.member_name, createdBy:row.created_by || row.member_id, createdByName:row.creator_name || row.member_name, seriesId:row.series_id, recurrenceEnd:row.recurrence_end, memberId: row.member_id, memberName: row.member_name, teamId: row.team_id, teamName: row.team_name,
-    canCancel: Boolean(member.admin || (upcoming && (row.member_id === member.id || (row.team_id && (context ? context.teamIds.has(row.team_id) : await db.prepare('SELECT 1 FROM team_members WHERE team_id=? AND member_id=?').get(row.team_id, member.id)))))),
+    canCancel: Boolean(member.admin || (!cancelReason && (row.member_id === member.id || (row.team_id && (context ? context.teamIds.has(row.team_id) : await db.prepare('SELECT 1 FROM team_members WHERE team_id=? AND member_id=?').get(row.team_id, member.id)))))),
+    cancelReason,
   };
 }
 const bookingSelect = `SELECT b.*,m.name AS member_name,t.name AS team_name,creator.name AS creator_name FROM bookings b
@@ -255,7 +256,12 @@ async function createBooking(body,member,req,replaceId=null) {
     const accepted=[],skipped=[];
     for(const day of dates){
       const policy=reservationPolicy(settings,day,{memberId:ownerMember.id,teamId,type,session:ownerMember.session});
-      if(!policy.allowed)fail(403,`${day}: 특별 운영 기간에는 허용된 세션만 개인 연습을 예약할 수 있습니다.`);
+      if (!policy.allowed) {
+        const reason = settings.restrictPersonalToDrumsAndKeys
+          ? '개인 연습은 드럼·키보드 세션만 예약할 수 있습니다. 특별 운영 기간의 세션 제한도 적용됩니다.'
+          : '특별 운영 기간에는 허용된 세션만 개인 연습을 예약할 수 있습니다.';
+        fail(403, `${day}: ${reason}`);
+      }
       const limit=policy.hours*60;
       const collision=r=>r.date===day&&r.start_min<end&&r.end_min>start;
       if(body.skipConflicts===true && seriesId && (rows.some(collision)||events.some(collision))){skipped.push({date:day,reason:'기존 예약 또는 일정과 겹침'});continue;}
@@ -618,7 +624,7 @@ async function api(req, res, url) {
     const count = await transaction(async () => {
       const current = await requireMember(req);
       const series = await loadSeries(current.member);
-      if (!series.canCancelAll) fail(403, '전체 예약 중 취소할 수 없는 날짜가 있습니다. 지난 예약·당일 취소 제한 또는 소속 팀을 확인하고 운영진에게 문의해 주세요.');
+      if (!series.canCancelAll) fail(403, '전체 예약 중 취소할 수 없는 날짜가 있습니다. 취소 제한 시간 또는 소속 팀을 확인하고 운영진에게 문의해 주세요.');
       const deleted = await db.prepare('DELETE FROM bookings WHERE series_id=?').run(series.seriesId);
       await audit(db, current.member.id, 'booking.cancel_series', { seriesId: series.seriesId, bookingIds: series.bookings.map(b => b.id), bookings:series.bookings.map(b=>({id:b.id,date:b.date,start:b.start,end:b.end,memberName:b.memberName,teamId:b.teamId,teamName:b.teamName,reservationName:b.reservationName})), count: deleted.changes });
       return deleted.changes;
@@ -628,11 +634,12 @@ async function api(req, res, url) {
   const bookingMatch = path.match(/^\/api\/bookings\/(\d+)$/);
   if (bookingMatch && method === 'DELETE') {
     await transaction(async () => {
-      const booking = await getBooking(Number(bookingMatch[1]), member);
+      const current = await requireMember(req);
+      const booking = await getBooking(Number(bookingMatch[1]), current.member);
       if (!booking) fail(404, '예약을 찾을 수 없습니다.');
-      if (!booking.canCancel) fail(403, '취소할 수 없는 예약입니다. 당일 취소 제한 또는 시작 시간을 확인하고 운영진에게 문의해 주세요.');
+      if (!booking.canCancel) fail(403, (booking.cancelReason || '취소 권한이 없는 예약입니다.') + ' 운영진에게 문의해 주세요.');
       await db.prepare('DELETE FROM bookings WHERE id=?').run(booking.id);
-      await audit(db, member.id, 'booking.cancel', { bookingId: booking.id,date:booking.date,start:booking.start,end:booking.end,memberId:booking.memberId,memberName:booking.memberName,teamId:booking.teamId,teamName:booking.teamName,reservationName:booking.reservationName,seriesId:booking.seriesId });
+      await audit(db, current.member.id, 'booking.cancel', { bookingId: booking.id,date:booking.date,start:booking.start,end:booking.end,memberId:booking.memberId,memberName:booking.memberName,teamId:booking.teamId,teamName:booking.teamName,reservationName:booking.reservationName,seriesId:booking.seriesId });
     });
     return send(res, 200, { ok: true });
   }
@@ -690,7 +697,15 @@ async function api(req, res, url) {
       settings.advanceWeeks = body.advanceWeeks;
     }
     if(body.allowMultiplePersonalPerDay!==undefined){if(typeof body.allowMultiplePersonalPerDay!=='boolean')fail(400,'개인 연습 횟수 설정을 확인해 주세요.');settings.allowMultiplePersonalPerDay=body.allowMultiplePersonalPerDay;}
+    if (body.restrictPersonalToDrumsAndKeys !== undefined) {
+      if (typeof body.restrictPersonalToDrumsAndKeys !== 'boolean') fail(400, '개인 연습 세션 제한 설정을 확인해 주세요.');
+      settings.restrictPersonalToDrumsAndKeys = body.restrictPersonalToDrumsAndKeys;
+    }
     if(body.blockSameDayCancellation!==undefined){if(typeof body.blockSameDayCancellation!=='boolean')fail(400,'당일 취소 제한 설정을 확인해 주세요.');settings.blockSameDayCancellation=body.blockSameDayCancellation;}
+    if (body.blockCancellationWithinFiveHours !== undefined) {
+      if (typeof body.blockCancellationWithinFiveHours !== 'boolean') fail(400, '5시간 전 취소 제한 설정을 확인해 주세요.');
+      settings.blockCancellationWithinFiveHours = body.blockCancellationWithinFiveHours;
+    }
     if (body.recurringUntil !== undefined) {
       if (body.recurringUntil !== '' && !validDate(body.recurringUntil)) fail(400, '정기예약 종료일을 확인해 주세요.');
       settings.recurringUntil = body.recurringUntil;

@@ -210,13 +210,13 @@ test('real HTTP: setup, XLSX import, access control, booking rules and persisten
 
     // A blocked occurrence cannot be bypassed by choosing another future occurrence.
     const past=new Date(Date.now()-48*3600000).toISOString().slice(0,10);
-    const setBookingDate=async(id,dateValue)=>{
+    const setBookingDate=async(id,dateValue,startMinute=null)=>{
       if(testDatabase){
         const {Client}=await import('pg');const fixtureDb=new Client({connectionString:testDatabase});await fixtureDb.connect();
-        try{await fixtureDb.query('UPDATE mooboong.bookings SET date=$1 WHERE id=$2',[dateValue,id])}finally{await fixtureDb.end()}
+        try{await fixtureDb.query('UPDATE mooboong.bookings SET date=$1,start_min=COALESCE($2,start_min),end_min=COALESCE($3,end_min) WHERE id=$4',[dateValue,startMinute,startMinute===null?null:startMinute+30,id])}finally{await fixtureDb.end()}
       }else{
         const fixtureDb=new DatabaseSync(join(dataDirectory,'mooboong.sqlite'));
-        try{fixtureDb.prepare('UPDATE bookings SET date=? WHERE id=?').run(dateValue,id)}finally{fixtureDb.close()}
+        try{fixtureDb.prepare('UPDATE bookings SET date=?,start_min=COALESCE(?,start_min),end_min=COALESCE(?,end_min) WHERE id=?').run(dateValue,startMinute,startMinute===null?null:startMinute+30,id)}finally{fixtureDb.close()}
       }
     };
     await setBookingDate(sameTeamOtherSeries.body.booking.id,past);
@@ -262,16 +262,47 @@ test('real HTTP: setup, XLSX import, access control, booking rules and persisten
 
     // Existing same-day bookings are covered when an operator changes the policy.
     const now=new Date(Date.now()+9*3600000), today=now.toISOString().slice(0,10);
+    const nowMinute=now.getUTCHours()*60+now.getUTCMinutes();
+    const closeStart=Math.max(480,Math.ceil((nowMinute+5)/30)*30);
+    const startsWithinFiveHours=closeStart<=1410&&closeStart-nowMinute<=300;
+    const fixtureStart=startsWithinFiveHours?closeStart:1410;
     let todayId;
     if(testDatabase){
       const { Client }=await import('pg');const fixtureDb=new Client({connectionString:testDatabase});await fixtureDb.connect();
-      todayId=(await fixtureDb.query("INSERT INTO mooboong.bookings(member_id,type,date,start_min,end_min) VALUES('test-user','personal',$1,1410,1440) RETURNING id",[today])).rows[0].id;
+      todayId=(await fixtureDb.query("INSERT INTO mooboong.bookings(member_id,type,date,start_min,end_min) VALUES('test-user','personal',$1,$2,$3) RETURNING id",[today,fixtureStart,fixtureStart+30])).rows[0].id;
       await fixtureDb.end();
     } else {
       const fixtureDb=new DatabaseSync(join(dataDirectory,'mooboong.sqlite'));
-      todayId=Number(fixtureDb.prepare("INSERT INTO bookings(member_id,type,date,start_min,end_min) VALUES('test-user','personal',?,1410,1440)").run(today).lastInsertRowid);
+      todayId=Number(fixtureDb.prepare("INSERT INTO bookings(member_id,type,date,start_min,end_min) VALUES('test-user','personal',?,?,?)").run(today,fixtureStart,fixtureStart+30).lastInsertRowid);
       fixtureDb.close();
     }
+    assert.equal((await admin('/api/settings')).body.settings.blockCancellationWithinFiveHours,false);
+    assert.equal((await member('/api/settings','PUT',{blockCancellationWithinFiveHours:true})).status,403);
+    assert.equal((await admin('/api/settings','PUT',{blockCancellationWithinFiveHours:'true'})).status,400);
+    assert.equal((await admin('/api/settings','PUT',{blockCancellationWithinFiveHours:true})).body.settings.blockCancellationWithinFiveHours,true);
+    if(startsWithinFiveHours){
+      const nearView=(await member('/api/bookings?week='+today)).body;
+      assert.equal(nearView.settings.blockCancellationWithinFiveHours,true);
+      assert.equal(nearView.bookings.find(b=>b.id===todayId).canCancel,false);
+      const denied=await member('/api/bookings/'+todayId,'DELETE');
+      assert.equal(denied.status,403);assert.match(denied.body.error,/5시간/);
+    }
+    const later=await member('/api/bookings','POST',{date:repeatDate,start:'09:00',end:'09:30',type:'personal'});
+    assert.equal(later.status,201,JSON.stringify(later.body));
+    assert.equal((await member('/api/bookings/'+later.body.booking.id,'DELETE')).status,200);
+    const restrictedSeries=await member('/api/bookings','POST',{date:repeatDate,start:'10:00',end:'10:30',type:'team',teamId,repeatUntil:repeatEnd});
+    assert.equal(restrictedSeries.status,201,JSON.stringify(restrictedSeries.body));
+    if(startsWithinFiveHours){
+      const id=restrictedSeries.body.bookings[0].id;
+      await setBookingDate(id,today,fixtureStart);
+      const anchor=seriesPath(restrictedSeries.body.bookings[1].id);
+      assert.equal((await member(anchor)).body.canCancelAll,false);
+      assert.equal((await member(anchor,'DELETE')).status,403);
+      assert.equal((await admin(anchor)).body.count,3);
+    }
+    assert.equal((await admin(seriesPath(restrictedSeries.body.booking.id),'DELETE')).body.count,3);
+    assert.equal((await admin('/api/settings','PUT',{blockCancellationWithinFiveHours:false})).body.settings.blockCancellationWithinFiveHours,false);
+    if(startsWithinFiveHours)assert.equal((await member('/api/bookings?week='+today)).body.bookings.find(b=>b.id===todayId).canCancel,true);
     await admin('/api/settings','PUT',{blockSameDayCancellation:true});
     assert.equal((await member(`/api/bookings/${todayId}`,'DELETE')).status,403);
     const todayView=(await member(`/api/bookings?week=${today}`)).body.bookings.find(b=>b.id===todayId);
